@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+
+<title>Student Photo Tracking Tool</title>
+
+<script src="https://cdn.tailwindcss.com"></script>
+
+</head>
+
+<body class="bg-gray-100 h-screen overflow-hidden">
+
+<div class="flex h-full">
+
+    <!-- SIDEBAR -->
+    <aside class="w-72 bg-slate-900 text-white flex flex-col border-r border-slate-700">
+
+        <!-- Header -->
+        <div class="p-5 border-b border-slate-700">
+
+            <h1 class="text-2xl font-bold mb-4">
+                Student Tracker
+            </h1>
+
+            <label class="block">
+
+                <div class="bg-blue-600 hover:bg-blue-700 transition rounded-lg py-3 px-4 text-center cursor-pointer font-medium">
+                    Upload CSV
+                </div>
+
+                <input
+                    type="file"
+                    id="csvFile"
+                    accept=".csv"
+                    class="hidden"
+                />
+
+            </label>
+
+        </div>
+
+        <!-- Navigation -->
+        <div
+            id="navMenu"
+            class="flex-1 overflow-y-auto p-4"
+        >
+
+            <div class="text-slate-400 text-sm">
+                Upload CSV to begin
+            </div>
+
+        </div>
+
+    </aside>
+
+    <!-- MAIN -->
+    <main class="flex-1 flex flex-col overflow-hidden">
+
+        <!-- TOPBAR -->
+        <div class="bg-white border-b border-gray-200 px-6 py-5 flex flex-wrap gap-5 justify-between items-center">
+
+            <div>
+                <h2
+                    id="viewTitle"
+                    class="text-2xl font-bold text-slate-800"
+                >
+                    No Data Loaded
+                </h2>
+
+                <div
+                    id="studentCount"
+                    class="mt-2"
+                ></div>
+            </div>
+
+            <!-- Controls -->
+            <div class="flex flex-wrap gap-3">
+
+                <!-- FILTERS -->
+                <div class="flex gap-2">
+
+                    <button
+                        class="filter-btn bg-blue-600 text-white px-4 py-2 rounded-lg font-medium"
+                        data-filter="all"
+                    >
+                        All
+                    </button>
+
+                    <button
+                        class="filter-btn bg-gray-200 hover:bg-gray-300 px-4 py-2 rounded-lg font-medium"
+                        data-filter="has"
+                    >
+                        Has Image
+                    </button>
+
+                    <button
+                        class="filter-btn bg-gray-200 hover:bg-gray-300 px-4 py-2 rounded-lg font-medium"
+                        data-filter="no"
+                    >
+                        No Image
+                    </button>
+
+                </div>
+
+                <!-- EXPORT -->
+                <button
+                    id="exportHas"
+                    class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium"
+                >
+                    Export Has Image
+                </button>
+
+                <button
+                    id="exportNo"
+                    class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium"
+                >
+                    Export No Image
+                </button>
+
+            </div>
+
+        </div>
+
+        <!-- TABLE AREA -->
+        <div
+            id="tableContainer"
+            class="flex-1 overflow-auto p-6"
+        >
+
+            <div class="bg-white rounded-xl border border-gray-200 p-10 text-center text-gray-500">
+                Upload a CSV file to load students.
+            </div>
+
+        </div>
+
+    </main>
+
+</div>
+
+<script>
+
+let allStudents = [];
+
+let currentView = 'ALL';
+
+let currentFilter = 'all';
+
+const STORAGE_KEY = 'student_photo_tracker_states';
+
+const originalColumns = [
+    "ID",
+    "Roll No",
+    "Name",
+    "Email",
+    "Phone",
+    "Address",
+    "Guardian Name",
+    "Guardian Email",
+    "Guardian Phone",
+    "Grade",
+    "Section"
+];
+
+const csvFile = document.getElementById('csvFile');
+
+const navMenu = document.getElementById('navMenu');
+
+const tableContainer = document.getElementById('tableContainer');
+
+const viewTitle = document.getElementById('viewTitle');
+
+const studentCount = document.getElementById('studentCount');
+
+function parseCSV(text) {
+
+    const lines = text.trim().split(/\r?\n/);
+
+    const headers = parseCSVLine(lines[0]);
+
+    const data = [];
+
+    for(let i = 1; i < lines.length; i++) {
+
+        const values = parseCSVLine(lines[i]);
+
+        const obj = {};
+
+        headers.forEach((header, index) => {
+            obj[header.trim()] = values[index]
+                ? values[index].trim()
+                : '';
+        });
+
+        data.push(obj);
+    }
+
+    return data;
+}
+
+function parseCSVLine(line) {
+
+    const result = [];
+
+    let current = '';
+
+    let insideQuotes = false;
+
+    for(let i = 0; i < line.length; i++) {
+
+        const char = line[i];
+
+        if(char === '"') {
+            insideQuotes = !insideQuotes;
+        }
+        else if(char === ',' && !insideQuotes) {
+            result.push(current);
+            current = '';
+        }
+        else {
+            current += char;
+        }
+    }
+
+    result.push(current);
+
+    return result;
+}
+
+function getStudentKey(student) {
+    return `${student["ID"]}_${student["Roll No"]}_${student["Name"]}`;
+}
+
+function loadStates() {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+}
+
+function saveState(studentKey, value) {
+
+    const states = loadStates();
+
+    states[studentKey] = value;
+
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(states));
+}
+
+function hasImage(student) {
+
+    const states = loadStates();
+
+    return states[getStudentKey(student)] || false;
+}
+
+csvFile.addEventListener('change', function(e){
+
+    const file = e.target.files[0];
+
+    if(!file) return;
+
+    const reader = new FileReader();
+
+    reader.onload = function(event){
+
+        const text = event.target.result;
+
+        allStudents = parseCSV(text);
+
+        generateSidebar();
+
+        renderTable();
+    };
+
+    reader.readAsText(file);
+
+});
+
+function generateSidebar() {
+
+    navMenu.innerHTML = '';
+
+    // GLOBAL TITLE
+    const globalTitle = document.createElement('div');
+
+    globalTitle.className =
+        'text-xs uppercase tracking-wider text-slate-400 mb-2 mt-2 px-2';
+
+    globalTitle.innerText = 'Global';
+
+    navMenu.appendChild(globalTitle);
+
+    // ALL STUDENTS
+    navMenu.appendChild(
+        createNavItem('All Students', 'ALL')
+    );
+
+    // SEPARATOR
+    const separator = document.createElement('div');
+
+    separator.className =
+        'text-xs uppercase tracking-wider text-slate-400 mt-6 mb-2 px-2';
+
+    separator.innerText = 'Class Sections';
+
+    navMenu.appendChild(separator);
+
+    // GROUPS
+    const groups = [...new Set(
+        allStudents.map(
+            s => `${s["Grade"]}-${s["Section"]}`
+        )
+    )].sort();
+
+    groups.forEach(group => {
+        navMenu.appendChild(
+            createNavItem(group, group)
+        );
+    });
+
+    setActiveNav();
+}
+
+function createNavItem(label, value) {
+
+    const item = document.createElement('div');
+
+    item.innerText = label;
+
+    item.dataset.value = value;
+
+    item.className =
+        'nav-item px-4 py-3 rounded-lg cursor-pointer mb-1 hover:bg-slate-800 transition text-sm';
+
+    item.onclick = () => {
+
+        currentView = value;
+
+        setActiveNav();
+
+        renderTable();
+    };
+
+    return item;
+}
+
+function setActiveNav() {
+
+    document.querySelectorAll('.nav-item')
+        .forEach(item => {
+
+            item.classList.remove(
+                'bg-blue-600',
+                'text-white'
+            );
+
+            if(item.dataset.value === currentView) {
+
+                item.classList.add(
+                    'bg-blue-600',
+                    'text-white'
+                );
+            }
+        });
+}
+
+document.querySelectorAll('.filter-btn')
+    .forEach(btn => {
+
+        btn.addEventListener('click', () => {
+
+            document.querySelectorAll('.filter-btn')
+                .forEach(b => {
+
+                    b.classList.remove(
+                        'bg-blue-600',
+                        'text-white'
+                    );
+
+                    b.classList.add(
+                        'bg-gray-200'
+                    );
+                });
+
+            btn.classList.remove('bg-gray-200');
+
+            btn.classList.add(
+                'bg-blue-600',
+                'text-white'
+            );
+
+            currentFilter = btn.dataset.filter;
+
+            renderTable();
+        });
+
+    });
+
+function getCurrentStudents() {
+
+    let students = [];
+
+    if(currentView === 'ALL') {
+        students = [...allStudents];
+    }
+    else {
+
+        students = allStudents.filter(student =>
+            `${student["Grade"]}-${student["Section"]}`
+            === currentView
+        );
+    }
+
+    if(currentFilter === 'has') {
+        students = students.filter(s => hasImage(s));
+    }
+
+    if(currentFilter === 'no') {
+        students = students.filter(s => !hasImage(s));
+    }
+
+    return students;
+}
+
+function renderTable() {
+
+    const students = getCurrentStudents();
+
+    viewTitle.innerText =
+        currentView === 'ALL'
+            ? 'All Students'
+            : currentView;
+
+    studentCount.innerHTML = `
+        <span class="inline-block bg-gray-200 text-gray-700 px-3 py-1 rounded-full text-sm">
+            ${students.length} Students
+        </span>
+    `;
+
+    if(students.length === 0) {
+
+        tableContainer.innerHTML = `
+            <div class="bg-white rounded-xl border border-gray-200 p-10 text-center text-gray-500">
+                No students found.
+            </div>
+        `;
+
+        return;
+    }
+
+    let html = `
+        <div class="bg-white border border-gray-200 rounded-xl overflow-auto shadow-sm">
+
+            <table class="min-w-full text-sm">
+
+                <thead class="bg-slate-900 text-white sticky top-0">
+
+                    <tr>
+
+                        <th class="px-4 py-3 text-left whitespace-nowrap">
+                            Has Image
+                        </th>
+
+                        ${originalColumns.map(col => `
+                            <th class="px-4 py-3 text-left whitespace-nowrap">
+                                ${col}
+                            </th>
+                        `).join('')}
+
+                    </tr>
+
+                </thead>
+
+                <tbody>
+    `;
+
+    students.forEach(student => {
+
+        const checked = hasImage(student)
+            ? 'checked'
+            : '';
+
+        html += `
+            <tr class="border-b border-gray-100 hover:bg-gray-50">
+
+                <td class="px-4 py-3">
+
+                    <input
+                        type="checkbox"
+                        ${checked}
+                        onchange="toggleImage(this, '${encodeURIComponent(getStudentKey(student))}')"
+                        class="w-5 h-5 cursor-pointer"
+                    />
+
+                </td>
+
+                ${originalColumns.map(col => `
+                    <td class="px-4 py-3 whitespace-nowrap">
+                        ${student[col] || ''}
+                    </td>
+                `).join('')}
+
+            </tr>
+        `;
+    });
+
+    html += `
+                </tbody>
+
+            </table>
+
+        </div>
+    `;
+
+    tableContainer.innerHTML = html;
+}
+
+window.toggleImage = function(checkbox, encodedKey){
+
+    const key = decodeURIComponent(encodedKey);
+
+    saveState(key, checkbox.checked);
+
+    if(currentFilter !== 'all') {
+        renderTable();
+    }
+};
+
+function exportCSV(type) {
+
+    let students = [];
+
+    // CURRENT VIEW
+    if(currentView === 'ALL') {
+
+        students = [...allStudents];
+    }
+    else {
+
+        students = allStudents.filter(student =>
+            `${student["Grade"]}-${student["Section"]}`
+            === currentView
+        );
+    }
+
+    // EXPORT TYPE
+    if(type === 'has') {
+        students = students.filter(s => hasImage(s));
+    }
+    else {
+        students = students.filter(s => !hasImage(s));
+    }
+
+    // CURRENT FILTER
+    if(currentFilter === 'has') {
+        students = students.filter(s => hasImage(s));
+    }
+
+    if(currentFilter === 'no') {
+        students = students.filter(s => !hasImage(s));
+    }
+
+    const headers = [
+        'Has Image',
+        ...originalColumns
+    ];
+
+    let csv = headers.join(',') + '\n';
+
+    students.forEach(student => {
+
+        const row = [
+
+            hasImage(student)
+                ? 'TRUE'
+                : 'FALSE',
+
+            ...originalColumns.map(col =>
+                `"${(student[col] || '').replace(/"/g, '""')}"`
+            )
+        ];
+
+        csv += row.join(',') + '\n';
+    });
+
+    const blob = new Blob(
+        [csv],
+        {
+            type:'text/csv;charset=utf-8;'
+        }
+    );
+
+    const url = URL.createObjectURL(blob);
+
+    const a = document.createElement('a');
+
+    const viewName =
+        currentView === 'ALL'
+            ? 'ALL_STUDENTS'
+            : currentView.replace(/\s+/g, '_');
+
+    a.href = url;
+
+    a.download =
+        `${viewName}_${type === 'has' ? 'HAS_IMAGE' : 'NO_IMAGE'}.csv`;
+
+    document.body.appendChild(a);
+
+    a.click();
+
+    document.body.removeChild(a);
+
+    URL.revokeObjectURL(url);
+}
+
+document.getElementById('exportHas')
+    .addEventListener('click', () => {
+        exportCSV('has');
+    });
+
+document.getElementById('exportNo')
+    .addEventListener('click', () => {
+        exportCSV('no');
+    });
+
+</script>
+
+</body>
+</html>
